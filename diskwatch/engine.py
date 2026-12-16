@@ -2,7 +2,7 @@
 from collections import defaultdict
 from dataclasses import replace
 
-from .formatting import describe
+from .formatting import describe, explanation
 from .models import Alert
 
 
@@ -14,7 +14,7 @@ def _alert_key(alert):
     return alert.date, 1, 0, key
 
 
-def evaluate(snapshots, rules):
+def evaluate(snapshots, rules, *, explain=False):
     histories = defaultdict(list)
     by_host = defaultdict(list)
     for row in snapshots:
@@ -35,5 +35,8 @@ def evaluate(snapshots, rules):
             consecutive_days += 1
             for rule in by_host[host]:
                 if rule.evaluate(history, index, consecutive_days):
-                    alerts.append(Alert(row.date, rule.id, host, describe(rule)))
+                    description = describe(rule)
+                    if explain:
+                        description += "\n  " + explanation(rule, history, index)
+                    alerts.append(Alert(row.date, rule.id, host, description))
     return sorted(alerts, key=_alert_key)
