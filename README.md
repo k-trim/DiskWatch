@@ -30,6 +30,8 @@ All 52 test methods passed, including boundary, regression and end-to-end tests.
 
 ## AI assistance and corrections
 
-I prompted Codex CLI to identify ambiguities, write tests first, implement and optimize rules, validate inputs, integrate the CLI, run randomized differential tests and add explanations.
+- I asked ChatGPT to analyse requirements, flag ambiguities and plan the architecture.
+- I asked Codex CLI to write tests first, implement rules, validate inputs, integrate the CLI and explain alerts.
+- I requested randomized differential tests against independent calculations and an external ChatGPT code review.
 
-Regression tests exposed false alerts when AI-generated arithmetic rounded values across thresholds under Python’s default 28-digit `Decimal` precision. A separate ChatGPT review flagged unbounded precision retries in the first fix. Codex replaced retries with validated input limits and 402-digit local precision for multiplying two 200-digit operands with carry digits.
+Regression tests showed that 28-digit `Decimal` arithmetic rounded values across thresholds, causing false alerts. ChatGPT flagged unbounded retries in the first fix. Codex derived a 402-digit precision budget from validated input limits.
