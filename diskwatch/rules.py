@@ -1,8 +1,31 @@
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import MAX_EMAX, MIN_EMIN, Decimal, Inexact, Overflow, Underflow, localcontext
+from functools import wraps
 from typing import Sequence
 
 from .models import Snapshot
+
+
+def _exact(method):
+    """Retry a rounded calculation before it can update the rule's state.
+
+    Rule arithmetic uses only addition, subtraction and multiplication of
+    finite decimals, so increasing precision can recover the exact result.
+    """
+    @wraps(method)
+    def evaluate(self, history, index, consecutive_days):
+        with localcontext() as context:
+            context.Emax, context.Emin = MAX_EMAX, MIN_EMIN
+            context.traps[Inexact] = True
+            while True:
+                try:
+                    return method(self, history, index, consecutive_days)
+                except (Overflow, Underflow):
+                    raise  # Exponent limits cannot be fixed by retrying precision.
+                except Inexact:
+                    context.prec *= 2
+
+    return evaluate
 
 
 @dataclass
@@ -25,6 +48,7 @@ class UtilizationRule(Rule):
     hysteresis_pct: Decimal
     _active: bool = field(default=False, init=False)
 
+    @_exact
     def evaluate(self, history: Sequence[Snapshot], index: int, consecutive_days: int) -> bool:
         """Only an observed reading below the reset boundary can rearm the rule."""
         row = history[index]
@@ -45,6 +69,7 @@ class DailyGrowthRule(Rule):
     streak_days: int
     _streak: int = field(default=0, init=False)
 
+    @_exact
     def evaluate(self, history: Sequence[Snapshot], index: int, consecutive_days: int) -> bool:
         """Count daily transitions and fire only when the streak first reaches its target."""
         if consecutive_days < 2:
@@ -62,6 +87,7 @@ class DaysToFullRule(Rule):
     max_days_left: Decimal
     _active: bool = field(default=False, init=False)
 
+    @_exact
     def evaluate(self, history: Sequence[Snapshot], index: int, consecutive_days: int) -> bool:
         """Detect entry into risk. N daily changes require N + 1 consecutive readings."""
         if consecutive_days <= self.lookback_days:
@@ -88,6 +114,7 @@ class InodeDivergenceRule(Rule):
         """Rearrange inode_pct - disk_pct >= min_gap_pct to avoid division."""
         return (row.inode_pct - self.min_gap_pct) * row.total_gb >= row.used_gb * 100
 
+    @_exact
     def evaluate(self, history: Sequence[Snapshot], index: int, consecutive_days: int) -> bool:
         """Require an observed crossing from below the threshold since yesterday."""
         return (

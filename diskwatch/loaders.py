@@ -125,6 +125,8 @@ def load_rules(path):
     with open(path, encoding="utf-8-sig") as stream:
         try:
             data = json.load(stream, parse_float=Decimal, parse_constant=Decimal)
+        except InvalidOperation as exc:
+            raise ValueError("JSON number outside the Decimal range") from exc
         except json.JSONDecodeError as exc:
             raise ValueError(f"invalid JSON: {exc}") from exc
     if not isinstance(data, list):
