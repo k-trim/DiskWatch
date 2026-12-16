@@ -1,11 +1,13 @@
 """Read and validate the two input files before evaluating any alerts."""
 import csv
 import json
+import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from .models import Snapshot
-from .rules import DailyGrowthRule, DaysToFullRule, InodeDivergenceRule, UtilizationRule
+from .rules import (DIGITS_PER_SIDE, DailyGrowthRule, DaysToFullRule,
+                    InodeDivergenceRule, UtilizationRule)
 
 
 COLUMNS = ("date", "host", "used_gb", "total_gb", "inode_pct")
@@ -23,13 +25,22 @@ def _identifier(value, name):
     return value.strip()
 
 
+def _check_range(number, name):
+    """Bound both arithmetic precision and the size of fixed-point output."""
+    if not number.is_finite():
+        raise ValueError(f"non-finite {name}")
+    if number.adjusted() >= DIGITS_PER_SIDE or number.as_tuple().exponent < -DIGITS_PER_SIDE:
+        raise ValueError(f"{name} exceeds {DIGITS_PER_SIDE} digits on either side of the decimal point")
+
+
 def _measurement(value, name):
+    if not re.fullmatch(r"[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE][+-]?[0-9]+)?", value):
+        raise ValueError(f"invalid {name}")
     try:
         number = Decimal(value)
     except InvalidOperation:
         raise ValueError(f"invalid {name}") from None
-    if not number.is_finite():
-        raise ValueError(f"non-finite {name}")
+    _check_range(number, name)
     return number
 
 
@@ -97,19 +108,19 @@ def _parameter(name, value):
     return value
 
 
-def _check_finite(value):
+def _check_numbers(value):
     """Check even ignored JSON fields while retaining the enclosing rule number."""
-    if isinstance(value, Decimal) and not value.is_finite():
-        raise ValueError(f"non-finite number {value}")
+    if isinstance(value, Decimal):
+        _check_range(value, "JSON number")
     if isinstance(value, (dict, list)):
         for child in value.values() if isinstance(value, dict) else value:
-            _check_finite(child)
+            _check_numbers(child)
 
 
 def _rule(data):
     if not isinstance(data, dict):
         raise ValueError("expected an object")
-    _check_finite(data)
+    _check_numbers(data)
     raw_id = data.get("id")
     rule_id = _identifier(str(raw_id) if type(raw_id) is int else raw_id, "id")
     host = _identifier(data.get("host"), "host")
@@ -121,10 +132,18 @@ def _rule(data):
     return cls(rule_id, host, **params)
 
 
+def _json_int(text):
+    # Check width before converting potentially huge integer literals.
+    if len(text.lstrip("-")) > DIGITS_PER_SIDE:
+        return Decimal(text)  # Defer rejection until the rule index is known.
+    return int(text)
+
+
 def load_rules(path):
     with open(path, encoding="utf-8-sig") as stream:
         try:
-            data = json.load(stream, parse_float=Decimal, parse_constant=Decimal)
+            data = json.load(stream, parse_float=Decimal, parse_int=_json_int,
+                             parse_constant=Decimal)
         except InvalidOperation as exc:
             raise ValueError("JSON number outside the Decimal range") from exc
         except json.JSONDecodeError as exc:

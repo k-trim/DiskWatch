@@ -1,29 +1,24 @@
 from dataclasses import dataclass, field
-from decimal import MAX_EMAX, MIN_EMIN, Decimal, Inexact, Overflow, Underflow, localcontext
+from decimal import Decimal, Inexact, localcontext
 from functools import wraps
 from typing import Sequence
 
 from .models import Snapshot
 
 
-def _exact(method):
-    """Retry a rounded calculation before it can update the rule's state.
+# Input policy: up to 100 digits on each side of the decimal point.
+DIGITS_PER_SIDE = 100
 
-    Rule arithmetic uses only addition, subtraction and multiplication of
-    finite decimals, so increasing precision can recover the exact result.
-    """
+
+def _exact(method):
+    """Allow for two full-width operands, each with a possible carry digit."""
     @wraps(method)
     def evaluate(self, history, index, consecutive_days):
         with localcontext() as context:
-            context.Emax, context.Emin = MAX_EMAX, MIN_EMIN
+            context.prec = 2 * (2 * DIGITS_PER_SIDE + 1)
+            context.Emax, context.Emin = context.prec, -context.prec
             context.traps[Inexact] = True
-            while True:
-                try:
-                    return method(self, history, index, consecutive_days)
-                except (Overflow, Underflow):
-                    raise  # Exponent limits cannot be fixed by retrying precision.
-                except Inexact:
-                    context.prec *= 2
+            return method(self, history, index, consecutive_days)
 
     return evaluate
 
